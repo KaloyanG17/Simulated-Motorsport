@@ -42,7 +42,7 @@ export function createHud({ race, timing, geo, pit, select, getSelected }) {
     row.className = 'row';
     row.innerHTML = `
       <span class="pos num"></span><span class="chg"></span>
-      <span class="car"><i class="bar" style="background:${t.hex}"></i><span class="no num">${v.startPos}</span><span class="code">${t.code}</span><span class="tname">${t.name}</span></span>
+      <span class="car"><i class="bar" style="background:${t.hex}"></i><span class="no num">${v.startPos}</span><span class="code">${t.code}</span><span class="st"></span><span class="tname">${t.name}</span></span>
       <span class="gap num"></span><span class="int num"></span>
       <span class="tyrec"><span class="tyre"></span><span class="age"></span></span>
       <span class="wear"><i></i></span><span class="pit num"></span>`;
@@ -58,10 +58,14 @@ export function createHud({ race, timing, geo, pit, select, getSelected }) {
       age: row.querySelector('.age'),
       wear: row.querySelector('.wear i'),
       pit: row.querySelector('.pit'),
+      st: row.querySelector('.st'),
+      lastPos: v.startPos,
+      flashUntil: 0,
     });
   }
 
   let fastest = { time: 0, car: null };
+  let lastOvertakeToast = 0;
 
   function updateTower() {
     const order = timing.order;
@@ -89,7 +93,7 @@ export function createHud({ race, timing, geo, pit, select, getSelected }) {
         setText(r.int, st.lapsDownAhead > 0 ? `+${st.lapsDownAhead}L` : fmtGap(st.interval));
       }
       if (v.inPit || v.pitstop) {
-        const tag = v.inPit ? 'PIT' : 'BOX';
+        const tag = v.pitPhase === 'stopped' ? (v.stopLeft === null ? 'QUEUE' : `${Math.max(0, v.stopTotal - v.stopLeft).toFixed(1)}s`) : v.inPit ? 'PIT' : 'BOX';
         if (!r.int.firstElementChild || r.int.firstElementChild.textContent !== tag) r.int.innerHTML = `<span class="tag-pit">${tag}</span>`;
         if (v.inPit && !r.gap.firstElementChild) r.gap.innerHTML = '<span class="tag-out">IN LANE</span>';
       }
@@ -101,6 +105,21 @@ export function createHud({ race, timing, geo, pit, select, getSelected }) {
       r.wear.style.width = `${v.tyre.life}%`;
       r.wear.style.background = lifeColour(v.tyre.life);
       setText(r.pit, String(v.pitStops));
+
+      // Live racecraft status next to the car code
+      let badge = '';
+      let stc = 'st';
+      if (v.pitPhase === 'stopped') { badge = v.stopLeft === null ? 'WAIT' : 'STOP'; stc = 'st stop'; }
+      else if (v.attack) { badge = 'ATK'; stc = 'st atk'; }
+      else if (v.slip > 0.3) { badge = 'TOW'; stc = 'st tow'; }
+      setText(r.st, badge);
+      setClass(r.st, stc);
+
+      // Flash the row green when a car gains a place on track
+      const now = performance.now();
+      if (race.started && i + 1 < r.lastPos && !v.inPit && !v.pitstop) r.flashUntil = now + 1400;
+      r.lastPos = i + 1;
+      if (r.flashUntil > now) r.row.classList.add('gain');
     });
   }
 
@@ -216,6 +235,7 @@ export function createHud({ race, timing, geo, pit, select, getSelected }) {
         </div>
       </div>
       <div class="stints" data-f="stints"></div>
+      <div class="race-status"><i data-f="rsdot"></i><span data-f="rs">Clean air</span><b data-f="stops"></b></div>
       <div class="ai-box">
         <div class="ai-top"><span class="lab" data-f="ailab">Strategy network</span><span class="verdict wait" data-f="verdict">Waiting</span></div>
         <div class="prob"><span>Pit call</span><span class="track"><i data-f="pbar"></i><span class="thr" title="Boxes above 50%"></span></span><b data-f="pval">–</b></div>
@@ -269,6 +289,23 @@ export function createHud({ race, timing, geo, pit, select, getSelected }) {
         .map((s, k) => `${k ? '<span class="arrow">›</span>' : ''}<span class="tyre ${s.tyre}" title="${s.tyre}">${short(s.tyre)}</span>`).join('') +
         (v.pitstopTyre ? `<span class="arrow">›</span><span class="tyre ${v.pitstopTyre.name}" style="opacity:.5" title="Next: ${v.pitstopTyre.name}">${short(v.pitstopTyre.name)}</span>` : '');
     }
+
+    // What the car is doing on track right now
+    let rs = 'Clean air';
+    let rc = 'clean';
+    if (v.pitPhase === 'stopped') {
+      rs = v.stopLeft === null ? 'Queueing behind its teammate' : `Stationary · tyre change ${Math.max(0, v.stopTotal - v.stopLeft).toFixed(1)}s`;
+      rc = 'stop';
+    } else if (v.inPit) { rs = 'Pit lane · speed limiter on'; rc = 'stop'; }
+    else if (v.attack) {
+      rs = `Attacking #${v.attack.startPos} on the ${v.attackSide > 0 ? 'left' : 'right'}`;
+      rc = 'atk';
+    } else if (v.slip > 0.25) { rs = `In the slipstream · +${Math.round(v.slip * 1.9 * 3.6)} km/h tow`; rc = 'tow'; }
+    else if (v.dirtyAir > 0.25) { rs = 'Dirty air · losing grip in the corners'; rc = 'dirty'; }
+    else if (v.defendUntil > race.clock) { rs = 'Defending position'; rc = 'atk'; }
+    setText(f.rs, rs);
+    setClass(f.rsdot, `dot ${rc}`);
+    setText(f.stops, v.stopTimes && v.stopTimes.length ? `Stops ${v.stopTimes.map((t) => t.toFixed(1) + 's').join(' · ')}` : '');
 
     const d = v.lastDecision;
     if (v.inPit) {
@@ -378,9 +415,39 @@ export function createHud({ race, timing, geo, pit, select, getSelected }) {
     },
     pitExit(v) {
       const lane = v._pitIn ? race.clock - v._pitIn : 0;
-      const pos = timing.state.get(v).pos;
-      feed('pit', 'Pit stop', `${carLabel(v)} out on <b>${v.tyre.name}</b> in P${pos}${lane ? ` · ${lane.toFixed(1)}s in the lane` : ''}`, v);
-      if (v === getSelected()) toast('pit', 'Pit stop', `${carLabel(v)} rejoins in <b>P${pos}</b> on ${v.tyre.name}`, lane ? `${lane.toFixed(1)}s in the pit lane` : '');
+      const pos = timing.classify().indexOf(v) + 1;
+      feed('pit', 'Pit exit', `${carLabel(v)} rejoins in <b>P${pos}</b>${lane ? ` · ${lane.toFixed(1)}s in the pit lane` : ''}`, v);
+      if (v === getSelected()) toast('pit', 'Rejoins', `${carLabel(v)} back out in <b>P${pos}</b> on ${v.tyre.name}s`, lane ? `${lane.toFixed(1)}s in the pit lane` : '');
+    },
+    boxIn(v) {
+      if (v === getSelected()) toast('pit', 'Pit stop', `${carLabel(v)} in the box — fitting <b>${v.pitstopTyre ? v.pitstopTyre.name : 'new'}</b> tyres`);
+    },
+    pitStop(v, stationary, slow, wait) {
+      const extra = wait > 0.5 ? ` · waited ${wait.toFixed(1)}s for a teammate` : '';
+      feed('pit', slow ? 'Slow stop' : 'Pit stop', `${carLabel(v)} <b>${stationary.toFixed(1)}s</b> stationary — ${v.tyre.name} tyres on${extra}`, v);
+      const top = timing.state.get(v).pos <= 5;
+      if (slow) toast('pit', 'Slow stop', `${carLabel(v)} stationary for <b>${stationary.toFixed(1)}s</b>`, 'Problem with a wheel nut');
+      else if (wait > 0.5) toast('pit', 'Double stack', `${carLabel(v)} had to queue behind its teammate`, `${stationary.toFixed(1)}s stationary in total`);
+      else if (v === getSelected() || top) toast('pit', 'Pit stop', `${carLabel(v)} <b>${stationary.toFixed(1)}s</b> — ${v.tyre.name}s on`);
+    },
+    overtake(v, passed) {
+      if (passed.inPit || passed.pitstop) return;
+      const order = timing.classify();
+      const pos = order.indexOf(v) + 1;
+      const lapping = timing.state.get(v).prog - timing.state.get(passed).prog > timing.length / 2;
+      const sel = getSelected();
+      if (lapping) {
+        feed('battle', 'Lapped', `${carLabel(v)} laps ${carLabel(passed)}`, v);
+        return;
+      }
+      feed('battle', 'Overtake', `${carLabel(v)} passes ${carLabel(passed)} for <b>P${pos}</b>`, v);
+      if (pos <= 3 || v === sel || passed === sel) {
+        const now = performance.now();
+        if (now - lastOvertakeToast > 4000) {
+          lastOvertakeToast = now;
+          toast('battle', 'Overtake', `${carLabel(v)} gets past ${carLabel(passed)}`, `Up to P${pos}`);
+        }
+      }
     },
     lap(v, lapTime) {
       if (lapTime > 0 && (fastest.time === 0 || lapTime < fastest.time)) {

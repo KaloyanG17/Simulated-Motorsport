@@ -8,6 +8,7 @@ import network from './trained_network.json';
 import { createTiming } from './timing.js';
 import { createHud, fmtClock } from './hud.js';
 import { trackGeometry } from '../trackMap.js';
+import { createSlipstream, createPitBoxes } from './effects.js';
 import { team, TRACK_NAMES } from '../teams.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,10 +22,13 @@ let hud = null;
 const race = createRace(trackKey, network, {
   strategy: (v, d) => hud && hud.events.strategy(v, d),
   pitEntry: (v) => hud && hud.events.pitEntry(v),
-  pitExit: (v) => {
+  boxIn: (v) => hud && hud.events.boxIn(v),
+  pitStop: (v, stationary, slow, wait) => {
     v.stints.push({ tyre: v.tyre.name });
-    if (hud) hud.events.pitExit(v);
+    if (hud) hud.events.pitStop(v, stationary, slow, wait);
   },
+  pitExit: (v) => hud && hud.events.pitExit(v),
+  overtake: (v, passed) => hud && hud.events.overtake(v, passed),
   lap: (v, t) => hud && hud.events.lap(v, t),
   finish: (v) => onFinish(v),
 });
@@ -37,11 +41,12 @@ timing.classify();
 
 // Selection: by default the camera follows whoever leads
 let selected = race.vehicles[0];
-let followLeader = true;
+let followMode = 'leader'; // 'leader', 'battle' or null (a car picked by hand)
+let battleTimer = 0;
 function select(v, manual = false) {
   if (!v) return;
   selected = v;
-  if (manual) setFollowLeader(false);
+  if (manual) setFollow(null);
   if (hud) {
     hud.update();
     const row = hud.rowFor(v);
@@ -53,10 +58,37 @@ function select(v, manual = false) {
   }
   tagDirty = true;
 }
-function setFollowLeader(on) {
-  followLeader = on;
-  $('follow-leader').classList.toggle('on', on);
-  if (on) selected = timing.order[0];
+function setFollow(mode) {
+  followMode = mode;
+  document.querySelectorAll('#follow-seg button').forEach((b) => b.classList.toggle('on', b.dataset.follow === mode));
+  if (mode === 'leader') selected = timing.order[0];
+  if (mode === 'battle') battleTimer = 0;
+  tagDirty = true;
+}
+
+// Battle director: follows the closest fight on track, switching every few seconds
+function directBattle(dt) {
+  battleTimer -= dt;
+  const cur = selected;
+  const stillFighting = cur && !cur.inPit && (cur.attack || (timing.state.get(cur).interval ?? 9) < 0.8);
+  // Hold a shot for at least 3 s, and up to 7 s while the fight is still on
+  if (battleTimer > 0 && (stillFighting || battleTimer > 4)) return;
+  let best = null;
+  let bestScore = Infinity;
+  for (const v of race.vehicles) {
+    if (v.inPit || v.pitstop) continue;
+    const st = timing.state.get(v);
+    if (st.pos === 1 || st.lapsDownAhead > 0 || st.interval === null) continue;
+    // Prefer live attacks, then the smallest gaps, then the front of the field
+    const score = st.interval - (v.attack ? 1 : 0) + st.pos * 0.02;
+    if (score < bestScore) { bestScore = score; best = v; }
+  }
+  if (best && best !== cur) {
+    selected = best;
+    tagDirty = true;
+    if (hud) hud.update();
+  }
+  battleTimer = 7;
 }
 
 hud = createHud({ race, timing, geo, pit: PITSTOP, select, getSelected: () => selected });
@@ -128,9 +160,15 @@ const trackLoaded = new Promise((resolve, reject) => {
 
 const TYRE_MESHES = ['imagetostl_mesh17', 'imagetostl_mesh80', 'imagetostl_mesh79', 'imagetostl_mesh81'];
 const carMeshes = new Map();
+const slipFx = new Map();
+let pitFx = null;
 const carsLoaded = new Promise((resolve, reject) => {
   loader.load('../assets/car.glb', (glb) => {
     const black = new THREE.MeshStandardMaterial({ color: 'black' });
+    // Car dimensions in its own space (z is forward), used to size the effects
+    const bb = new THREE.Box3().setFromObject(glb.scene);
+    const dims = bb.getSize(new THREE.Vector3());
+    const size = { l: Math.max(dims.z, 1), w: Math.max(dims.x / 2, 0.4), h: Math.max(dims.y, 0.4) };
     const mats = {};
     for (const v of race.vehicles) {
       mats[v.team] = mats[v.team] || new THREE.MeshStandardMaterial({ color: v.team });
@@ -142,7 +180,9 @@ const carsLoaded = new Promise((resolve, reject) => {
       scene.add(model);
       v.setRenderComponent(model, (entity, rc) => rc.matrix.copy(entity.worldMatrix));
       carMeshes.set(v, model);
+      slipFx.set(v, createSlipstream(model, size));
     }
+    pitFx = createPitBoxes(scene, race, size);
     progress.car = 1;
     showProgress();
     resolve();
@@ -191,8 +231,8 @@ function cameraTarget(v) {
   }
   if (camMode === 'chase') {
     tmpDir.set(0, 0, 1).applyRotation(v.rotation);
-    want.set(p.x - tmpDir.x * 12, p.y + 4.5, p.z - tmpDir.z * 12);
-    wantLook.set(p.x + tmpDir.x * 10, p.y + 1, p.z + tmpDir.z * 10);
+    want.set(p.x - tmpDir.x * 17, p.y + 6.5, p.z - tmpDir.z * 17);
+    wantLook.set(p.x + tmpDir.x * 12, p.y + 0.5, p.z + tmpDir.z * 12);
     return;
   }
   const off = camMode === 'tv' ? [8, 24, 16] : [75, 100, 50];
@@ -228,12 +268,18 @@ document.querySelectorAll('#speed-seg button').forEach((b) => b.addEventListener
   if (s) lastSpeed = s;
   setSpeed(s === 0 && speed === 0 ? lastSpeed : s);
 }));
-$('follow-leader').addEventListener('click', () => setFollowLeader(!followLeader));
+document.querySelectorAll('#follow-seg button').forEach((b) => b.addEventListener('click', () => setFollow(followMode === b.dataset.follow ? null : b.dataset.follow)));
 
 // Mobile panel tabs
 document.querySelectorAll('.mtabs button').forEach((b) => b.addEventListener('click', () => {
   document.body.dataset.mtab = b.dataset.tab;
   document.querySelectorAll('.mtabs button').forEach((x) => x.classList.toggle('on', x === b));
+}));
+
+// Feed filters
+document.querySelectorAll('#feed-filter button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('#feed-filter button').forEach((x) => x.classList.toggle('on', x === b));
+  $('feed').className = `feed-list${b.dataset.f ? ` f-${b.dataset.f}` : ''}`;
 }));
 
 // Interval / gap toggle on narrower screens
@@ -255,7 +301,8 @@ window.addEventListener('keydown', (e) => {
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
     select(order[(i + step + order.length) % order.length], true);
     e.preventDefault();
-  } else if (e.key === 'l' || e.key === 'L') setFollowLeader(true);
+  } else if (e.key === 'l' || e.key === 'L') setFollow('leader');
+  else if (e.key === 'b' || e.key === 'B') setFollow('battle');
   else if (e.key === ' ') {
     if (!race.started) return;
     if (speed) { lastSpeed = speed; setSpeed(0); } else setSpeed(lastSpeed);
@@ -296,7 +343,11 @@ function updateTag() {
   tag.style.transform = `translate(${(ndc.x + 1) / 2 * window.innerWidth}px, ${(1 - ndc.y) / 2 * window.innerHeight - 6}px) translate(-50%, -100%)`;
   if (tagDirty) {
     const t = team(v.team);
-    tag.innerHTML = `<span class="p">P${timing.state.get(v).pos}</span><span style="color:${t.hex}">#${v.startPos} ${t.code}</span><span class="sp">${Math.round(v.getSpeed() * 3.6)} km/h</span>`;
+    let extra = `<span class="sp">${Math.round(v.getSpeed() * 3.6)} km/h</span>`;
+    if (v.pitPhase === 'stopped') extra = `<span class="stop">${v.stopLeft === null ? 'Queueing' : `Tyres ${Math.max(0, v.stopTotal - v.stopLeft).toFixed(1)}s`}</span>`;
+    else if (v.attack) extra += '<span class="atk">Attack</span>';
+    else if (v.slip > 0.3) extra += '<span class="tow">Tow</span>';
+    tag.innerHTML = `<span class="p">P${timing.state.get(v).pos}</span><span style="color:${t.hex}">#${v.startPos} ${t.code}</span>${extra}`;
     tagDirty = false;
   }
 }
@@ -396,15 +447,19 @@ renderer.setAnimationLoop(() => {
         updateFlag();
       }
     }
-    if (followLeader) selected = timing.order[0];
+    if (followMode === 'leader') selected = timing.order[0];
     hud.update();
     lapEl.textContent = race.started ? Math.min(Math.max(leaderLap(), 1), race.laps) : 0;
     tagDirty = true;
   }
   clockEl.textContent = fmtClock(race.clock);
 
+  if (followMode === 'battle' && race.started && !race.finished) directBattle(dt);
   updateCamera(dt, first);
   first = false;
+  const fxDt = race.started && !race.finished ? dt * speed : 0;
+  for (const [v, fx] of slipFx) fx.update(fxDt, v.slip, 1 + v.getSpeed() / 15);
+  if (pitFx) pitFx.update(dt, carMeshes);
   hud.drawMap();
   updateTag();
   renderer.render(scene, camera);

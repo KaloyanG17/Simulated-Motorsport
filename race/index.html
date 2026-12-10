@@ -58,6 +58,9 @@
         <span class="eyebrow">Race control &amp; AI strategy</span>
         <span class="chip ai">Neural net</span>
       </div>
+      <div class="feed-filter" id="feed-filter">
+        <button data-f="" class="on">All</button><button data-f="ai">AI calls</button><button data-f="pit">Pit stops</button><button data-f="battle">Battles</button>
+      </div>
       <ol id="feed" class="feed-list"></ol>
     </section>
   </aside>
@@ -70,7 +73,10 @@
       <button data-cam="heli" title="Helicopter (3)">Heli</button>
       <button data-cam="map" title="Whole circuit (4)">Circuit</button>
     </div>
-    <button id="follow-leader" class="pill on" title="Camera follows whoever leads (L)">Follow leader</button>
+    <div class="seg" id="follow-seg" role="group" aria-label="Who the camera follows">
+      <button data-follow="leader" class="on" title="Follow whoever leads (L)">Leader</button>
+      <button data-follow="battle" title="Follow the closest fight on track (B)">Battle</button>
+    </div>
     <div class="seg" id="speed-seg" role="group" aria-label="Simulation speed">
       <button data-speed="0" title="Pause (space)" aria-label="Pause">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
@@ -112,7 +118,7 @@
           <a class="btn" href="/track/index.html">Change circuit</a>
         </div>
         <div class="loadbar"><i id="loadbar"></i></div>
-        <p class="keys">Keys: <kbd>1</kbd>–<kbd>4</kbd> camera · <kbd>←</kbd><kbd>→</kbd> change car · <kbd>L</kbd> leader · <kbd>Space</kbd> pause</p>
+        <p class="keys">Keys: <kbd>1</kbd>–<kbd>4</kbd> camera · <kbd>←</kbd><kbd>→</kbd> change car · <kbd>L</kbd> leader · <kbd>B</kbd> battles · <kbd>Space</kbd> pause</p>
       </div>
     </div>
   </div>
