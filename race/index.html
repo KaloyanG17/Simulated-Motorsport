@@ -2,71 +2,151 @@
 <html lang="en">
 
 <head>
-    <meta charset="UTF-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Simulated Racing | Race </title>
-    <style>
-        body {
-            margin: 0;
-            font-family: 'Cambria', Georgia, serif;
-        }
-
-        #start-button-container {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            opacity: 0.5;
-        }
-
-        #start-button-container:hover {
-            opacity: 1.0;
-        }
-
-        #start-button-container button {
-            text-decoration: none;
-            background-color: #333;
-            color: #fff;
-            margin: 10px;
-            font-size: 24px;
-            padding: 10px 20px;
-            border: 2px solid #fff;
-            border-radius: 8px;
-            transition: background-color 0.3s, color 0.3s;
-            cursor: pointer;
-        }
-
-        #start-button-container button:hover {
-            background-color: #fff;
-            color: #333;
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#050816">
+  <title>Race | Simulated Motorsport</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/src/styles/theme.css">
+  <link rel="stylesheet" href="/src/pages/race/race.css">
 </head>
 
-<body>
-    <!-- Leaderboard section -->
-    <div id="leaderboard" style="position: absolute; top: 10px; left: 10px; color: white; font-size: small;"></div>
-    <!-- Start button -->
-    <div id="start-button-container" style="position: absolute; top: 200px; left: 50%; transform: translateX(-50%);">
-        <button id="start-btn">Start Race</button>
+<body data-mtab="timing">
+  <div id="scene"></div>
+  <div id="car-tag" class="car-tag" hidden></div>
+
+  <!-- Top bar: back, race status, lap counter, clock -->
+  <header class="topbar">
+    <a class="icon-btn" href="/track/index.html" title="Change circuit" aria-label="Change circuit">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <div class="race-id">
+      <span class="eyebrow">Simulated Motorsport</span>
+      <strong id="track-name">Circuit 01</strong>
     </div>
-    <!-- Zoom-in and zoom-out button section -->
-    <div id="buttons-container"
-        style="position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background-color: lightgrey; padding: 2px; border-radius: 10px;">
-        <button id="zoom-out-btn" style="border-radius: 10px;">-</button>
-        <button id="zoom-in-btn" style="border-radius: 10px;">+</button>
+    <div class="status-group">
+      <span id="flag" class="flag pre">Pre-race</span>
+      <div class="lapbox"><span class="lab">Lap</span><span id="lap" class="num">0</span><span class="tot num">/<span id="lap-total">20</span></span></div>
+      <div class="clockbox"><span class="lab">Time</span><span id="clock" class="num">0:00.0</span></div>
     </div>
-    <!-- Link to race script -->
-    <script src="/src/pages/race/main.js" type="module"></script>
-    <!-- Speed Insights and Insights scripts from Vercel -->
-    <script>
-        window.si = window.si || function () { (window.siq = window.siq || []).push(arguments); };
-    </script>
-    <script defer src="/_vercel/speed-insights/script.js"></script>
-    <script>
-        window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
-    </script>
-    <script defer src="/_vercel/insights/script.js"></script>
+  </header>
+
+  <!-- Timing tower -->
+  <section id="tower" class="panel tower card" aria-label="Live timing">
+    <div class="tower-head">
+      <span>Pos</span><span></span><span>Car</span>
+      <button id="gap-mode" class="gap-toggle" title="Switch between interval and gap to leader">Int ⇄</button>
+      <span class="c-gap">Leader</span><span class="c-int">Int</span>
+      <span>Tyre</span><span class="c-wear">Life</span><span class="c-pit">Pit</span>
+    </div>
+    <div id="tower-rows" class="tower-rows"></div>
+  </section>
+
+  <!-- Right column: map, selected car, strategy feed -->
+  <aside class="rightcol">
+    <section class="panel map card" aria-label="Track map">
+      <canvas id="map"></canvas>
+      <span class="map-legend"><i class="dot-sel"></i>Selected <i class="dot-pit"></i>In pit</span>
+    </section>
+
+    <section id="car-panel" class="panel carpanel card" aria-label="Selected car"></section>
+
+    <section class="panel feed card" aria-label="Race events">
+      <div class="feed-head">
+        <span class="eyebrow">Race control &amp; AI strategy</span>
+        <span class="chip ai">Neural net</span>
+      </div>
+      <ol id="feed" class="feed-list"></ol>
+    </section>
+  </aside>
+
+  <!-- Control dock: camera, follow, speed -->
+  <nav class="dock card" aria-label="Race controls">
+    <div class="seg" id="cam-seg" role="group" aria-label="Camera">
+      <button data-cam="chase" title="Chase camera (1)">Chase</button>
+      <button data-cam="tv" class="on" title="TV camera (2)">TV</button>
+      <button data-cam="heli" title="Helicopter (3)">Heli</button>
+      <button data-cam="map" title="Whole circuit (4)">Circuit</button>
+    </div>
+    <button id="follow-leader" class="pill on" title="Camera follows whoever leads (L)">Follow leader</button>
+    <div class="seg" id="speed-seg" role="group" aria-label="Simulation speed">
+      <button data-speed="0" title="Pause (space)" aria-label="Pause">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+      </button>
+      <button data-speed="1" class="on">1×</button>
+      <button data-speed="2">2×</button>
+      <button data-speed="4">4×</button>
+      <button data-speed="8">8×</button>
+    </div>
+  </nav>
+
+  <!-- Mobile tab bar -->
+  <nav class="mtabs" aria-label="Panels">
+    <button data-tab="timing" class="on">Timing</button>
+    <button data-tab="car">Car</button>
+    <button data-tab="feed">Strategy</button>
+    <button data-tab="none">Hide</button>
+  </nav>
+
+  <!-- Broadcast banner for big moments -->
+  <div id="toast" class="toast" aria-live="polite"></div>
+
+  <!-- Pre-race -->
+  <div id="intro" class="overlay">
+    <div class="grad-border intro-card">
+      <div class="intro-inner">
+        <span class="eyebrow">Race · AI drives, AI decides</span>
+        <h1><span id="intro-track">Circuit 01</span></h1>
+        <div class="intro-stats">
+          <div><b class="num">20</b><span>Cars</span></div>
+          <div><b class="num">20</b><span>Laps</span></div>
+          <div><b id="intro-length" class="num">–</b><span>Lap length</span></div>
+        </div>
+        <p>Every car is steered by YUKA behaviours. At the start of each lap a trained neural network looks at its tyre life,
+          compound and laps left, and decides whether to box and which tyre to fit. Watch the calls land in the strategy feed.</p>
+        <div class="lights" id="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="intro-actions">
+          <button id="start-btn" class="btn primary" disabled>Loading circuit…</button>
+          <a class="btn" href="/track/index.html">Change circuit</a>
+        </div>
+        <div class="loadbar"><i id="loadbar"></i></div>
+        <p class="keys">Keys: <kbd>1</kbd>–<kbd>4</kbd> camera · <kbd>←</kbd><kbd>→</kbd> change car · <kbd>L</kbd> leader · <kbd>Space</kbd> pause</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div id="results" class="overlay" hidden>
+    <div class="grad-border results-card">
+      <div class="results-inner">
+        <span class="eyebrow">Chequered flag</span>
+        <h1 id="winner-line">Winner</h1>
+        <div class="results-table-wrap">
+          <table class="results-table">
+            <thead><tr><th>Pos</th><th>Car</th><th>Team</th><th>Gap</th><th>Best lap</th><th>Stops</th><th>Strategy</th></tr></thead>
+            <tbody id="results-body"></tbody>
+          </table>
+        </div>
+        <div class="intro-actions">
+          <button class="btn primary" onclick="location.reload()">Race again</button>
+          <a class="btn" href="/track/index.html">Change circuit</a>
+          <button class="btn" id="close-results">View track</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/src/pages/race/main.js" type="module"></script>
+  <script>
+    window.si = window.si || function () { (window.siq = window.siq || []).push(arguments); };
+  </script>
+  <script defer src="/_vercel/speed-insights/script.js"></script>
+  <script>
+    window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+  </script>
+  <script defer src="/_vercel/insights/script.js"></script>
 </body>
 
 </html>

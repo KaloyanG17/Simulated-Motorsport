@@ -1,0 +1,195 @@
+/* Shared look for every page: matches kaloyan.vercel.app
+   (navy #050816, cards #151030 / #100d25, accent #915eff, gradient #00cea8 → #bf61ff, Poppins). */
+:root {
+  --bg: #050816;
+  --card: #151030;
+  --card-2: #100d25;
+  --accent: #915eff;
+  --green: #00cea8;
+  --pink: #bf61ff;
+  --text: #ffffff;
+  --muted: #aaa6c3;
+  --line: rgba(145, 94, 255, 0.22);
+  --line-soft: rgba(170, 166, 195, 0.12);
+  --grad: linear-gradient(90deg, #00cea8, #bf61ff);
+  --glass: rgba(16, 13, 37, 0.82);
+  --radius: 16px;
+  --shadow: 0 20px 60px -20px rgba(0, 0, 0, 0.7);
+  --soft: #ff4d5e;
+  --medium: #ffd23f;
+  --hard: #eef0f6;
+  --ok: #3ee08f;
+  --bad: #ff5d73;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Poppins', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: inherit; }
+
+.num { font-variant-numeric: tabular-nums; }
+
+/* Gradient-bordered card, like the portfolio's tilt cards */
+.card {
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.grad-border {
+  position: relative;
+  border-radius: var(--radius);
+  padding: 1px;
+  background: var(--grad);
+}
+.grad-border > * { border-radius: calc(var(--radius) - 1px); background: var(--card); }
+
+.grad-text {
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font: 600 15px/1 'Poppins', sans-serif;
+  color: var(--text);
+  text-decoration: none;
+  padding: 13px 22px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+.btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+.btn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  box-shadow: 0 10px 30px -10px rgba(145, 94, 255, 0.8);
+}
+.btn.primary:hover { background: #a174ff; }
+.btn[disabled] { opacity: 0.5; cursor: progress; transform: none; }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--muted);
+}
+
+/* Tyre compound badge: coloured ring with the initial */
+.tyre {
+  --c: var(--hard);
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2.5px solid var(--c);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--c);
+  background: #0b0920;
+  flex: none;
+}
+.tyre.Soft { --c: var(--soft); }
+.tyre.Medium { --c: var(--medium); }
+.tyre.Hard { --c: var(--hard); }
+
+/* Simple page shell used by the menu pages */
+.page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 28px clamp(18px, 5vw, 64px) 48px;
+  position: relative;
+  z-index: 1;
+}
+.topnav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: clamp(28px, 6vh, 64px);
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 16px;
+  text-decoration: none;
+  letter-spacing: 0.01em;
+}
+.brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--grad);
+  display: grid;
+  place-items: center;
+  color: #050816;
+  font-weight: 800;
+  font-size: 13px;
+}
+.navlinks { display: flex; gap: 6px; flex-wrap: wrap; }
+.navlinks a {
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+.navlinks a:hover, .navlinks a[aria-current] { color: var(--text); background: rgba(145, 94, 255, 0.12); }
+
+h1.hero {
+  font-size: clamp(36px, 6vw, 68px);
+  line-height: 1.05;
+  font-weight: 800;
+  margin: 10px 0 18px;
+  letter-spacing: -0.02em;
+}
+.lead { color: var(--muted); font-size: clamp(15px, 1.6vw, 17px); line-height: 1.7; max-width: 640px; margin: 0; }
+
+.glow-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(800px 400px at 85% -10%, rgba(145, 94, 255, 0.22), transparent 60%),
+    radial-gradient(600px 400px at -10% 110%, rgba(0, 206, 168, 0.12), transparent 60%);
+}

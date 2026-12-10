@@ -1,633 +1,421 @@
-// Imports
+// Race page: renders the simulation in 3D and wires up the broadcast HUD.
 import * as THREE from 'three';
 import * as YUKA from 'yuka';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader'
-import * as track from '../trackPaths.js';
-import * as brain from 'brain.js';
-import data from './trained_network.json';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader';
+import { createRace, TRACKS, PITSTOP } from './sim.js';
+import network from './trained_network.json';
+import { createTiming } from './timing.js';
+import { createHud, fmtClock } from './hud.js';
+import { trackGeometry } from '../trackMap.js';
+import { team, TRACK_NAMES } from '../teams.js';
 
-// Get the search string from the URL
-const searchString = window.location.search;
+const $ = (id) => document.getElementById(id);
 
-// Remove the '?' from the search string
-const searchParamsString = searchString.slice(1);
+// ---------- Race setup ----------
+const params = new URLSearchParams(window.location.search);
+const trackKey = TRACKS[params.get('track')] ? params.get('track') : 'path1';
+const REMOVE = TRACKS[trackKey].remove;
 
-// Split the search parameters string into an array of key-value pairs
-const searchParamsArray = searchParamsString.split('&');
-
-// Create an object to store the parameters
-const params = {};
-
-// Iterate through the array and split each key-value pair
-searchParamsArray.forEach(param => {
-    const [key, value] = param.split('=');
-    params[key] = value;
+let hud = null;
+const race = createRace(trackKey, network, {
+  strategy: (v, d) => hud && hud.events.strategy(v, d),
+  pitEntry: (v) => hud && hud.events.pitEntry(v),
+  pitExit: (v) => {
+    v.stints.push({ tyre: v.tyre.name });
+    if (hud) hud.events.pitExit(v);
+  },
+  lap: (v, t) => hud && hud.events.lap(v, t),
+  finish: (v) => onFinish(v),
 });
+race.vehicles.forEach((v) => { v.stints = [{ tyre: v.tyre.name }]; });
 
-// Now you can access each parameter using the keys in the params object
-const trackUrl = params['track'];
+const geo = trackGeometry(race.trackPath);
+const timing = createTiming(geo, race.vehicles);
+timing.update(0);
+timing.classify();
 
-if(trackUrl == "path1"){
-  var TRACK = track.path1;
-  var REMOVE = track.toRemove1;
-} else if(trackUrl == "path2"){
-  var TRACK = track.path2;
-  var REMOVE = track.toRemove2;
-} else if(trackUrl == "path3"){
-  var TRACK = track.path3;
-  var REMOVE = track.toRemove3;
-} else if(trackUrl == "path4"){
-  var TRACK = track.path4;
-  var REMOVE = track.toRemove4;
+// Selection: by default the camera follows whoever leads
+let selected = race.vehicles[0];
+let followLeader = true;
+function select(v, manual = false) {
+  if (!v) return;
+  selected = v;
+  if (manual) setFollowLeader(false);
+  if (hud) {
+    hud.update();
+    const row = hud.rowFor(v);
+    if (row && manual) {
+      const box = row.parentElement;
+      const top = parseFloat(row.style.transform.replace(/[^\d.]/g, '')) || 0;
+      if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - row.offsetHeight) box.scrollTo({ top: top - box.clientHeight / 2, behavior: 'smooth' });
+    }
+  }
+  tagDirty = true;
+}
+function setFollowLeader(on) {
+  followLeader = on;
+  $('follow-leader').classList.toggle('on', on);
+  if (on) selected = timing.order[0];
 }
 
-const PITSTOP = track.pit;
-const MODEL = 'track2.glb';
-const CAR = 'car.glb';
+hud = createHud({ race, timing, geo, pit: PITSTOP, select, getSelected: () => selected });
 
-// Setup scene
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+$('track-name').textContent = TRACK_NAMES[trackKey];
+$('intro-track').textContent = TRACK_NAMES[trackKey];
+$('intro-length').textContent = `${Math.round(geo.length)} m`;
+$('lap-total').textContent = race.laps;
+document.title = `${TRACK_NAMES[trackKey]} · Race | Simulated Motorsport`;
+
+// ---------- Three.js scene ----------
+const container = $('scene');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
-document.body.appendChild(renderer.domElement);
+container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-renderer.setClearColor(0x000000);
-// Set the background color of the scene
-scene.background = new THREE.Color('darkGreen');
+const SKY = new THREE.Color('#0d1a2b');
+scene.background = SKY;
+scene.fog = new THREE.Fog(SKY, 260, 900);
 
-// Setup camera
-const camera = new THREE.PerspectiveCamera(
-  90,
-  window.innerWidth / window.innerHeight,
-  0.1,
-  1000
-);
-
-// Set camera position and look at the scene
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 3000);
 camera.position.set(100, 330, 120);
 camera.lookAt(scene.position);
 
-// Setup lights
-const ambientLight = new THREE.AmbientLight(0xFFFFFF);
-scene.add(ambientLight);
+scene.add(new THREE.AmbientLight(0xffffff, 1));
+scene.add(new THREE.HemisphereLight(0xcfd8ff, 0x24402c, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(80, 200, 60);
+scene.add(sun);
 
-// Add a directional light
-const directionalLight = new THREE.DirectionalLight(0xFFFFFF, 1);
-directionalLight.position.set(0, 1, 0);
-scene.add(directionalLight);
+// Grass under the whole circuit so the horizon never shows the void
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(1600, 48),
+  new THREE.MeshLambertMaterial({ color: '#1d3b24' }),
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.6;
+scene.add(ground);
 
-// Load the GLTF model of the track
+// Loading: track and one car model (cloned for all 20 cars)
+const progress = { track: 0, car: 0 };
+const loadbar = $('loadbar');
+const showProgress = () => { loadbar.style.width = `${Math.round((progress.track * 0.85 + progress.car * 0.15) * 100)}%`; };
+const pct = (e) => (e.total ? e.loaded / e.total : 0);
+
+const draco = new DRACOLoader();
+draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
 const loader = new GLTFLoader();
-const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
- 
-loader.setDRACOLoader( dracoLoader );
-loader.load(`../assets/${MODEL}`, function (gltf) {
-  const model = gltf.scene;
-  let childRemove = []
-  model.traverse(function (child) {
-    if(child.name == "1CONCRETE_red_road_0"){
-      child.material = new THREE.MeshStandardMaterial({ color: 'black'})
-    }
-    if(child.name == "1TARMAC_oval_road_0"){
-      child.material = new THREE.MeshStandardMaterial({ color: 0x56575A})
-    }
-    if (REMOVE.includes(child.name)){
-      childRemove.push(child);
-    }
-  });
+loader.setDRACOLoader(draco);
 
-  childRemove.forEach((child) => {
-    child.removeFromParent();
-  });
-  scene.add(model);
-});
-
-// Vehicle setup and entity manager
-const entityManager = new YUKA.EntityManager();
-
-const vehicle1 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'red', startPos: 1, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle1);
-
-const vehicle2 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'blue', startPos: 2, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle2);
-
-const vehicle3 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'red', startPos: 3, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle3);
-
-const vehicle4 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'yellow', startPos: 4, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle4);
-
-const vehicle5 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'blue', startPos: 5, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle5);
-
-const vehicle6 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'lightblue', startPos: 6, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle6);
-
-const vehicle7 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'lightblue', startPos: 7, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle7);
-
-const vehicle8 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'yellow', startPos: 8, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle8);
-
-const vehicle9 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'green', startPos: 9, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle9);
-
-const vehicle10 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'green', startPos: 10, model: CAR, track: TRACK, tyre: tyre(0) });
-entityManager.add(vehicle10);
-
-const vehicle11 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'purple', startPos: 11, model: CAR, track: TRACK, tyre: tyre(1) });
-entityManager.add(vehicle11);
-
-const vehicle12 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'purple', startPos: 12, model: CAR, track: TRACK, tyre: tyre(1) });
-entityManager.add(vehicle12);
-
-const vehicle13 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'cyan', startPos: 13, model: CAR, track: TRACK, tyre: tyre(1) });
-entityManager.add(vehicle13);
-
-const vehicle14 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'orange', startPos: 14, model: CAR, track: TRACK, tyre: tyre(1) });
-entityManager.add(vehicle14);
-
-const vehicle15 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'pink', startPos: 15, model: CAR, track: TRACK, tyre: tyre(1) });
-entityManager.add(vehicle15);
-
-const vehicle16 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'cyan', startPos: 16, model: CAR, track: TRACK, tyre: tyre(1) });
-entityManager.add(vehicle16);
-
-const vehicle17 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'orange', startPos: 17, model: CAR, track: TRACK, tyre: tyre(2) });
-entityManager.add(vehicle17);
-
-const vehicle18 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'pink', startPos: 18, model: CAR, track: TRACK, tyre: tyre(2) });
-entityManager.add(vehicle18);
-
-const vehicle19 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'brown', startPos: 19, model: CAR, track: TRACK, tyre: tyre(2) });
-entityManager.add(vehicle19);
-
-const vehicle20 = createYukaCar({ maxSpeed: 30, pitSpeed: 10, team: 'brown', startPos: 20, model: CAR, track: TRACK, tyre: tyre(2) });
-entityManager.add(vehicle20);
-
-// Add vehicles to the vehicles array
-const vehicles = [vehicle1, vehicle2, vehicle3, vehicle4, vehicle5, vehicle6, vehicle7, vehicle8, vehicle9, vehicle10, vehicle11, vehicle12, vehicle13, vehicle14, vehicle15, vehicle16, vehicle17, vehicle18, vehicle19, vehicle20]; // Add more vehicles if needed
-
-// Setup time
-const time = new YUKA.Time();
-
-// Sync the YUKA vehicle with the Three.js model
-function sync(entity, renderComponent) {
-  renderComponent.matrix.copy(entity.worldMatrix);
-}
-
-// Pitstop decision function using the trained neural network
-function pitStopDecision(vehicle) {
-  // Load the trained neural network
-  const net = new brain.NeuralNetwork();
-  net.fromJSON(data);
-
-  // Prepare the data for the neural network
-  const newData = {
-    lapsLeft: (20 - vehicle.lapNumber) / 20,
-    tyreUsed: vehicle.tyre.name === 'Soft' ? 0.1 : (vehicle.tyre.name === 'Medium' ? 0.2 : 0.3),
-    tyreLifeLeft: vehicle.tyre.life / 100,
-  };
-
-  // Run the neural network to make a prediction
-  const prediction = net.run(newData);
-  // If the prediction is above 0.5, do the pitstop logic
-  if (prediction.pitstop > 0.5) {
-    // Make a decision based on the highest probability of the next tyre
-    var nextTyre;
-    if (prediction.nextTyreSoft > prediction.nextTyreMedium && prediction.nextTyreSoft > prediction.nextTyreHard) {
-      nextTyre = tyre(0);
-    } else if (prediction.nextTyreMedium > prediction.nextTyreSoft && prediction.nextTyreMedium > prediction.nextTyreHard) {
-      nextTyre = tyre(1);
-    } else if (prediction.nextTyreHard > prediction.nextTyreSoft && prediction.nextTyreHard > prediction.nextTyreMedium) {
-      nextTyre = tyre(2);
-    }
-    if (!vehicle.pitstop) {
-      // Add the pitstop path to the vehicle
-      for (let point of PITSTOP) {
-        vehicle.path.add(new YUKA.Vector3(point.x, point.y, point.z));
-      }
-      vehicle.pitstop = true;
-      vehicle.pitstopTyre = nextTyre;
-    }
-  }
-}
-
-// Getters
-const leaderboardElement = document.getElementById('leaderboard');
-const zoomOutButton = document.getElementById('zoom-out-btn');
-const zoomInButton = document.getElementById('zoom-in-btn');
-
-// Setters
-let raceStartTime;
-let zoom = true;
-const obsticles = entityManager.entities;
-let raceFinished = false;
-let totalLaps = 21;
-// Set the original path for each vehicle
-for (const vehicle of vehicles) {
-  vehicle.originalPath = structuredClone(vehicle.path);
-}
-
-// Animate the scene 
-function animate() {
-  // If race has not started, display the vehicles in the starting grid
-  if (raceStart === false) {
-    entityManager.update(0)
-    camera.position.copy(vehicles[0].position).add(new THREE.Vector3(5, 25, 10));
-    renderer.render(scene, camera)
-    vehicles.forEach(vehicle => {
-      vehicle.maxSpeed = 0
-    })
-  } else {
-    // Update for start of each frame
-    raceStartTime = raceStartTime || Date.now();
-    const delta = time.update().getDelta();
-    entityManager.update(delta);
-
-    // Sort the vehicles by position on the track
-    const sortedVehicles = vehicles.slice().sort((a, b) => {
-      const lapDifference = b.lapNumber - a.lapNumber;
-
-      // If the vehicles are on different laps, sort by lap
-      if (lapDifference !== 0) {
-        return lapDifference;
-      }
-
-      // If the vehicles are on the same lap, sort by path index
-      const indexDifference = b.path._index - a.path._index;
-
-      // If the vehicles are on different path indexes within the same lap, sort by path index
-      if (indexDifference !== 0) {
-        return indexDifference;
-      }
-
-      // Vehicles are on the same lap and path index, sort by distance to the next waypoint
-      const distanceToWaypoint = a.position.distanceTo(a.path.current()) - b.position.distanceTo(b.path.current());
-
-      return distanceToWaypoint;
+const trackLoaded = new Promise((resolve, reject) => {
+  loader.load('../assets/track2.glb', (gltf) => {
+    const model = gltf.scene;
+    const childRemove = [];
+    model.traverse((child) => {
+      if (child.name == '1CONCRETE_red_road_0') child.material = new THREE.MeshStandardMaterial({ color: 'black' });
+      if (child.name == '1TARMAC_oval_road_0') child.material = new THREE.MeshStandardMaterial({ color: 0x56575A });
+      if (REMOVE.includes(child.name)) childRemove.push(child);
     });
-
-    if (!raceFinished && sortedVehicles[0].lapNumber >= totalLaps) {
-      // Mark race as finished to avoid displaying the message multiple times
-      raceFinished = true;
-
-      // Stop the animation loop
-      renderer.setAnimationLoop(null);
-
-      // Get the winner (vehicle with the most laps completed)
-      const winner = sortedVehicles[0];
-
-      // Display race completion message
-      const message =
-        `
-        <h2 style="font-size: 28px; color: white;">Race Finished!</h2>
-        <p style="font-size: 20px; color: white;">Winner: ${winner.constructor} ${winner.startPos}</p>
-        <p style="font-size: 20px; color: white;">Lap Time: ${winner.bestLapTime.toFixed(2)} seconds</p>
-        <p style="font-size: 20px; color: white;">Total Time: ${raceTimer()} seconds</p>
-      `;
-      leaderboardElement.innerHTML = message;
-      return;
-    }
-
-    // Zoom in and out
-    zoomOutButton.addEventListener('click', () => {
-      zoom = false;
-    });
-
-    zoomInButton.addEventListener('click', () => {
-      zoom = true;
-    });
-
-    // Set the camera position based on the zoom level
-    if (zoom) {
-      camera.position.copy(sortedVehicles[0].position).add(new THREE.Vector3(5, 25, 10));
-    } else {
-      camera.position.copy(sortedVehicles[0].position).add(new THREE.Vector3(75, 100, 50));
-    }
-
-    // Loop through each vehicle to update their behavior
-    for (const vehicle of vehicles) {
-      // Add each vehicle as an obstacle for each other vehicle
-      const obstacleAvoidanceBehavior = new YUKA.ObstacleAvoidanceBehavior(obsticles);
-      obstacleAvoidanceBehavior.dBoxMinLength = 2.5;
-      obstacleAvoidanceBehavior.brakingWeight = 0.2;
-      vehicle.steering.add(obstacleAvoidanceBehavior);
-
-      // Update tyre wear
-      tyreWear(vehicle, delta);
-
-      // Pitstop logic
-      const threshold = 5;
-
-      // Check if the vehicle is in the pitstop
-      const startPosition = new YUKA.Vector3(PITSTOP[0].x, PITSTOP[0].y, PITSTOP[0].z);
-      if (vehicle.position.distanceTo(startPosition) < threshold && !vehicle.inPit) {
-        vehicle.maxSpeed = vehicle.pitSpeed;
-        vehicle.inPit = true;
-        vehicle.outPit = false;
-      }
-
-      // Check if the vehicle is close to the ending point of the pitstop
-      const endPosition = new YUKA.Vector3(PITSTOP[PITSTOP.length - 1].x, PITSTOP[PITSTOP.length - 1].y, PITSTOP[PITSTOP.length - 1].z);
-      if (vehicle.position.distanceTo(endPosition) < threshold && !vehicle.outPit) {
-        vehicle.maxSpeed = vehicle.speedForPit;
-        vehicle.path.clear(); // Clear the current path
-        for (const point of vehicle.originalPath._waypoints) {
-          vehicle.path.add(new YUKA.Vector3(point.x, point.y, point.z)); // Add points from the original path
-        }
-        vehicle.pitstop = false;
-        vehicle.tyre = vehicle.pitstopTyre;
-        vehicle.pitstopTyre = 0;
-        vehicle.path.advance();
-        vehicle.inPit = false;
-        vehicle.outPit = true;
-      }
-      // Check if the vehicle crossed the finish line
-      if (vehicle.path._index === 0 && !vehicle.crossedFinishLine) {
-        // Calculate the lap time
-        const lapTime = (Date.now() - vehicle.currentLapStartTime) / 1000;
-
-        // Update bestLapTime if the current lap time is better
-        if (lapTime < vehicle.bestLapTime || vehicle.bestLapTime === 0 && vehicle.lapNumber > 0) {
-          vehicle.bestLapTime = lapTime;
-        }
-
-        // Update lap information
-        vehicle.lapNumber++;
-        vehicle.currentLapStartTime = Date.now();
-
-        // Mark the vehicle as crossed the finish line in the current lap
-        vehicle.crossedFinishLine = true;
-        if (vehicle.inPit === false) { pitStopDecision(vehicle) }
-      }
-
-      // Reset the flag when the vehicle moves away from the finish line
-      if (vehicle.path._index !== 0) {
-        vehicle.crossedFinishLine = false;
-        vehicle.crossPitLine = false;
-      }
-    }
-
-    // Leaderboard to display race positions along with car information
-    leaderboardElement.innerHTML =
-      `
-    <h2 style="font-size: 18px; color: white;">Race Time: ${raceTimer()} s</h2>
-    <div class="leaderboard-container" style="font-size: 18px;">
-      <div class="header">
-        <span class="position" style="color: white;">Pos</span>
-        <span class="lap">Lap</span>
-        <span class="speed">Speed</span>
-        <span class="tyre">Tyre Info</span>
-        <span class="car-number">Car No</span>
-        <span class="constructor">Constructor</span>
-        <span class="best-lap">Best Lap</span>
-      </div>
-      <ul class="leaderboard" style="list-style-type: none; padding: 0;">
-        ${sortedVehicles.map((vehicle, index) => `
-          <li class="leaderboard-item" style="background-color: rgba(255, 255, 255, 0.1); margin: 5px 0; padding: 4px;">
-            <span class="position-circle" style="font-size: 18px; background-color: white; border-radius: 50%; padding: 5px; margin-right: 10px; color: black;">${index + 1}</span>
-            <span class="lap">${vehicle.lapNumber}</span>
-            <span class="speed">${(vehicle.velocity.length()).toFixed(0)} km/h</span>
-            <span class="tyre">${vehicle.tyre.name} </span>
-            <span class="tyre-wear">${vehicle.tyre.life.toFixed(0)}% </span>
-            <span class="car-number">${vehicle.startPos}</span>
-            <span class="constructor">${vehicle.constructor}</span>
-            <span class="best-lap">${vehicle.bestLapTime.toFixed(2)} s</span>
-          </li>
-        `).join('')}
-      </ul>
-    </div>
-    `;
-    // Render the scene with the updated camera based on the zoom level
-    renderer.render(scene, camera);
-  }
-}
-
-// ---------------------------------- Helper Functions ---------------------------------- 
-
-// Tyre object with properties for tyre life, wear, grip, and name
-//
-// Parameters:
-// num - The tyre number (0 for Soft, 1 for Medium, 2 for Hard)
-//
-// Returns:
-// tyre - The tyre object with properties for tyre life, wear, grip, and name
-
-function tyre(num) {
-  const tyre = new Object();
-  tyre.life = 100;
-  if (num === 0) {
-    tyre.name = "Soft";
-    tyre.wear = 0.0010;
-    tyre.grip = 80;
-  }
-  if (num === 1) {
-    tyre.name = "Medium";
-    tyre.wear = 0.0007;
-    tyre.grip = 65;
-  }
-  if (num === 2) {
-    tyre.name = "Hard";
-    tyre.wear = 0.0005;
-    tyre.grip = 50;
-  }
-  return tyre;
-}
-
-// Tyre wear function to simulate tyre wear
-//
-// Parameters:
-// vehicle - The vehicle object
-// deltaTime - The time difference between the current and previous frame
-function tyreWear(vehicle, deltaTime) {
-  if (deltaTime > 0.1) deltaTime = 0.1; // Cap the maximum deltaTime to avoid large spikes in wear (e.g. when the game is paused for the start)
-  const wearRate = vehicle.tyre.wear + Math.random() * 0.00002; // Randomize the wear rate slightly 
-  const maxLife = 100; // Maximum tyre life
-  const minLife = 0; // Minimum tyre life (end of life)
-
-  // Calculate the amount of wear based on the wear rate and time
-  const wearAmount = wearRate * deltaTime * 200;
-
-  // Reduce the tyre's life by the wear amount
-  vehicle.tyre.life -= wearAmount;
-
-  // Degradation of tyre grip
-  tyreDegradation(vehicle, Date.now());
-
-  // Ensure the tyre's life stays within bounds
-  vehicle.tyre.life = Math.max(minLife, vehicle.tyre.life);
-  vehicle.tyre.life = Math.min(maxLife, vehicle.tyre.life);
-}
-
-// Degradation of tyre grip based on tyre wear
-//
-// Parameters:
-// vehicle - The vehicle object
-function tyreDegradation(vehicle) {
-  // Tyre wear and grip settings
-  const tyreWear = vehicle.tyre.life;
-  const tyreGrip = vehicle.tyre.grip;
-
-  // Adjust the maximum speed based on the tyre's life except when the vehicle is in the pit
-  if (vehicle.inPit) {
-    vehicle.maxSpeed = 10;
-  } else if (tyreWear >= 80) {
-    vehicle.maxSpeed = 30 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 75) {
-    vehicle.maxSpeed = 29.75 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 70) {
-    vehicle.maxSpeed = 29.5 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 65) {
-    vehicle.maxSpeed = 29.25 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 60) {
-    vehicle.maxSpeed = 29 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 55) {
-    vehicle.maxSpeed = 28.75 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 50) {
-    vehicle.maxSpeed = 28.5 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 45) {
-    vehicle.maxSpeed = 28.25 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 40) {
-    vehicle.maxSpeed = 28 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else if (tyreWear >= 35) {
-    vehicle.maxSpeed = 27 - ((100 - tyreGrip * 3) / 100) + Math.random() * 0.5;
-  } else {
-    // Below 35% tyre life, apply further reductions gradually
-    const reductionFactor = (35 - tyreWear) / 100; // Linearly reduce the max speed
-    vehicle.maxSpeed = 27 - 8 - ((100 - tyreGrip) / 100) * reductionFactor; // Linearly reduce from 25 to 12 as tyre life decreases from 35 to 0
-  }
-}
-
-// Car object creation function which creates a new YUKA vehicle object and loads the 3D model of the object
-//
-// Parameters:
-// maxSpeed - The maximum speed of the car
-// pitSpeed - The speed of the car in the pit
-// team - The constructor of the car
-// startPos - The starting position of the car
-// model - The 3D model of the car
-// track - The track path for the car to follow
-// tyre - The start tyre object for the car
-//
-// Returns:
-// vehicle - The car object with the specified properties
-function createYukaCar({ maxSpeed, pitSpeed, team, startPos, model, track, tyre }) {
-  // Setup track path
-  const path2 = new YUKA.Path();
-  for (let point of track) {
-    path2.add(new YUKA.Vector3(point.x, point.y, point.z));
-  }
-  path2.loop = true;
-
-  // Setup vehicle
-  const vehicle = new YUKA.Vehicle();
-  vehicle.position.copy(path2.current());
-  vehicle.maxSpeed = maxSpeed;
-  vehicle.speedForPit = maxSpeed;
-  vehicle.pitSpeed = pitSpeed;
-  vehicle.tyre = tyre;
-  vehicle.tyreTemp = Math.random();
-  vehicle.boundingRadius = 0.8;
-  vehicle.constructor = team;
-  vehicle.pitstop = false;
-  vehicle.inPit = false;
-  vehicle.outPit = true;
-  vehicle.pitstopTyre = 0;
-  vehicle.crossPitLine = false;
-  vehicle.startPos = startPos;
-
-  // Add a smoother to the vehicle to smooth out the steering
-  vehicle.smoother = new YUKA.Smoother(1);
-
-  // Store the path in the vehicle
-  vehicle.path = path2;
-  vehicle.originalPath;
-
-  // Add a property to keep track of the start time of the current lap
-  vehicle.currentLapStartTime = Date.now();
-  vehicle.lapNumber = 0;
-  vehicle.bestLapTime = 0;
-
-  // Set the grid position on the starting grid alternating between the left and right side of the track
-  if (startPos % 2 === 0) {
-    vehicle.position.add(new YUKA.Vector3(-startPos * 4 - 4, 0, 3));
-  } else {
-    vehicle.position.add(new YUKA.Vector3(-startPos * 4 - 4, 0, -3));
-  }
-
-  // Setup vehicle steering behaviors to follow the path
-  const followPathBehavior = new YUKA.FollowPathBehavior(vehicle.path, 4);
-  vehicle.steering.add(followPathBehavior);
-
-  // Setup vehicle on path behavior to keep the vehicle on the track
-  const onPathBehavior = new YUKA.OnPathBehavior(vehicle.path);
-  vehicle.steering.add(onPathBehavior);
-
-  // Setup vehicle render component
-  const loader1 = new GLTFLoader();
-
-  // Model object names for the 4 tyres
-  const tyreObj = ["imagetostl_mesh17","imagetostl_mesh80","imagetostl_mesh79","imagetostl_mesh81"]
-
-  // Load the 3D model of the car
-  loader1.load(`../assets/${model}`, function (glb) {
-    const model = glb.scene;
-    // Set the car color based on the team color (constructor) 
-    model.traverse(function (child) {
-      if (child.isMesh) {
-        child.castShadow = true;
-        child.receiveShadow = true;
-        child.material = new THREE.MeshStandardMaterial({ color: team });
-        // Change the tyre 3D model to black
-        if(tyreObj.includes(child.name)){
-          child.material = new THREE.MeshStandardMaterial({ color: 'black'})
-        }
-
-      }
-    });
-
-    // Add the car model to the scene and set scale and rotation
+    childRemove.forEach((child) => child.removeFromParent());
     scene.add(model);
-    model.matrixAutoUpdate = false;
-    vehicle.rotateTo(vehicle.path.current(), true);
-    vehicle.scale.set(1, 1, 1);
-    // Sync the vehicle with the model for rendering
-    vehicle.setRenderComponent(model, sync);
-  });
-
-  // Return the vehicle object
-  return vehicle;
-}
-
-// Race timer function to calculate the time
-//
-// Returns:
-// The elapsed race time in seconds 
-function raceTimer() {
-  return ((Date.now() - raceStartTime) / 1000);
-}
-
-// Race start flag 
-let raceStart = false;
-// Start the animation loop
-renderer.setAnimationLoop(animate);
-
-// On start button click start race and remove the button
-document.getElementById('start-btn').addEventListener('click', function () {
-  // Start the race animation by setting the raceStart flag to true
-  raceStart = true;
-
-  // Remove the start button
-  const startButton = document.getElementById('start-button-container');
-  startButton.parentNode.removeChild(startButton);
+    progress.track = 1;
+    showProgress();
+    resolve();
+  }, (e) => { progress.track = pct(e); showProgress(); }, reject);
 });
 
-// Resize the renderer when the window is resized
-window.addEventListener('resize', function () {
+const TYRE_MESHES = ['imagetostl_mesh17', 'imagetostl_mesh80', 'imagetostl_mesh79', 'imagetostl_mesh81'];
+const carMeshes = new Map();
+const carsLoaded = new Promise((resolve, reject) => {
+  loader.load('../assets/car.glb', (glb) => {
+    const black = new THREE.MeshStandardMaterial({ color: 'black' });
+    const mats = {};
+    for (const v of race.vehicles) {
+      mats[v.team] = mats[v.team] || new THREE.MeshStandardMaterial({ color: v.team });
+      const model = glb.scene.clone(true);
+      model.traverse((child) => {
+        if (child.isMesh) child.material = TYRE_MESHES.includes(child.name) ? black : mats[v.team];
+      });
+      model.matrixAutoUpdate = false;
+      scene.add(model);
+      v.setRenderComponent(model, (entity, rc) => rc.matrix.copy(entity.worldMatrix));
+      carMeshes.set(v, model);
+    }
+    progress.car = 1;
+    showProgress();
+    resolve();
+  }, (e) => { progress.car = pct(e); showProgress(); }, reject);
+});
+
+const startBtn = $('start-btn');
+Promise.all([trackLoaded, carsLoaded]).then(() => {
+  startBtn.disabled = false;
+  startBtn.textContent = 'Lights out';
+  loadbar.parentElement.classList.add('done');
+}).catch(() => {
+  startBtn.textContent = 'Could not load the circuit — refresh to retry';
+});
+
+// ---------- Cameras ----------
+let camMode = 'tv';
+const camPos = new THREE.Vector3(100, 330, 120);
+const camLook = new THREE.Vector3();
+const tmpDir = new YUKA.Vector3();
+const want = new THREE.Vector3();
+const wantLook = new THREE.Vector3();
+
+// Whole-circuit view: straight down, framed to fit the screen
+function circuitView() {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const p of geo.pts.concat(PITSTOP)) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+  }
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const span = Math.max((maxZ - minZ) * 1.25, ((maxX - minX) * 1.15) / camera.aspect);
+  const h = span / 2 / Math.tan(vFov / 2);
+  return { pos: new THREE.Vector3(cx, h, cz + h * 0.02), look: new THREE.Vector3(cx, 0, cz) };
+}
+
+function cameraTarget(v) {
+  const p = v.position;
+  if (camMode === 'map') {
+    const c = circuitView();
+    want.copy(c.pos);
+    wantLook.copy(c.look);
+    return;
+  }
+  if (camMode === 'chase') {
+    tmpDir.set(0, 0, 1).applyRotation(v.rotation);
+    want.set(p.x - tmpDir.x * 12, p.y + 4.5, p.z - tmpDir.z * 12);
+    wantLook.set(p.x + tmpDir.x * 10, p.y + 1, p.z + tmpDir.z * 10);
+    return;
+  }
+  const off = camMode === 'tv' ? [8, 24, 16] : [75, 100, 50];
+  want.set(p.x + off[0], p.y + off[1], p.z + off[2]);
+  wantLook.set(p.x, p.y, p.z);
+}
+
+function updateCamera(dt, snap = false) {
+  cameraTarget(selected);
+  const k = snap ? 1 : 1 - Math.exp(-dt * (camMode === 'chase' ? 5 : 3.2));
+  camPos.lerp(want, k);
+  camLook.lerp(wantLook, Math.min(1, k * 1.6));
+  camera.position.copy(camPos);
+  camera.lookAt(camLook);
+}
+
+function setCam(mode) {
+  camMode = mode;
+  document.querySelectorAll('#cam-seg button').forEach((b) => b.classList.toggle('on', b.dataset.cam === mode));
+}
+document.querySelectorAll('#cam-seg button').forEach((b) => b.addEventListener('click', () => setCam(b.dataset.cam)));
+
+// ---------- Speed, pause, follow ----------
+let speed = 1;
+function setSpeed(s) {
+  speed = s;
+  document.querySelectorAll('#speed-seg button').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === s));
+  updateFlag();
+}
+let lastSpeed = 1;
+document.querySelectorAll('#speed-seg button').forEach((b) => b.addEventListener('click', () => {
+  const s = Number(b.dataset.speed);
+  if (s) lastSpeed = s;
+  setSpeed(s === 0 && speed === 0 ? lastSpeed : s);
+}));
+$('follow-leader').addEventListener('click', () => setFollowLeader(!followLeader));
+
+// Mobile panel tabs
+document.querySelectorAll('.mtabs button').forEach((b) => b.addEventListener('click', () => {
+  document.body.dataset.mtab = b.dataset.tab;
+  document.querySelectorAll('.mtabs button').forEach((x) => x.classList.toggle('on', x === b));
+}));
+
+// Interval / gap toggle on narrower screens
+$('gap-mode').addEventListener('click', () => {
+  const int = document.body.classList.toggle('gapmode-int');
+  $('gap-mode').textContent = int ? 'Int ⇄' : 'Leader ⇄';
+});
+document.body.classList.add('gapmode-int');
+$('gap-mode').textContent = 'Int ⇄';
+
+// Keyboard
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea')) return;
+  const cams = { 1: 'chase', 2: 'tv', 3: 'heli', 4: 'map' };
+  if (cams[e.key]) setCam(cams[e.key]);
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+    const order = timing.order;
+    const i = order.indexOf(selected);
+    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+    select(order[(i + step + order.length) % order.length], true);
+    e.preventDefault();
+  } else if (e.key === 'l' || e.key === 'L') setFollowLeader(true);
+  else if (e.key === ' ') {
+    if (!race.started) return;
+    if (speed) { lastSpeed = speed; setSpeed(0); } else setSpeed(lastSpeed);
+    e.preventDefault();
+  } else if (e.key === '+' || e.key === '=') setSpeed(Math.min(8, Math.max(1, speed * 2)));
+  else if (e.key === '-') setSpeed(Math.max(1, speed / 2));
+});
+
+// Click a car in 3D to select it
+const ndc = new THREE.Vector3();
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6) return;
+  let best = null;
+  let bestD = 44;
+  for (const v of race.vehicles) {
+    ndc.set(v.position.x, v.position.y + 0.5, v.position.z).project(camera);
+    if (ndc.z > 1) continue;
+    const x = (ndc.x + 1) / 2 * window.innerWidth;
+    const y = (1 - ndc.y) / 2 * window.innerHeight;
+    const d = Math.hypot(x - e.clientX, y - e.clientY);
+    if (d < bestD) { bestD = d; best = v; }
+  }
+  if (best) select(best, true);
+});
+
+// ---------- Floating tag over the selected car ----------
+const tag = $('car-tag');
+let tagDirty = true;
+function updateTag() {
+  if (!race.started && !$('intro').hidden && !$('intro').classList.contains('fade')) { tag.hidden = true; return; }
+  const v = selected;
+  ndc.set(v.position.x, v.position.y + 2.2, v.position.z).project(camera);
+  const visible = ndc.z < 1 && Math.abs(ndc.x) < 1.05 && Math.abs(ndc.y) < 1.05;
+  tag.hidden = !visible;
+  if (!visible) return;
+  tag.style.transform = `translate(${(ndc.x + 1) / 2 * window.innerWidth}px, ${(1 - ndc.y) / 2 * window.innerHeight - 6}px) translate(-50%, -100%)`;
+  if (tagDirty) {
+    const t = team(v.team);
+    tag.innerHTML = `<span class="p">P${timing.state.get(v).pos}</span><span style="color:${t.hex}">#${v.startPos} ${t.code}</span><span class="sp">${Math.round(v.getSpeed() * 3.6)} km/h</span>`;
+    tagDirty = false;
+  }
+}
+
+// ---------- Race status ----------
+const flagEl = $('flag');
+const lapEl = $('lap');
+const clockEl = $('clock');
+function updateFlag() {
+  let cls = 'pre';
+  let text = 'Pre-race';
+  if (race.finished) { cls = 'chequered'; text = 'Chequered'; }
+  else if (race.started && speed === 0) { cls = 'paused'; text = 'Paused'; }
+  else if (race.started && leaderLap() >= race.laps) { cls = 'final'; text = 'Final lap'; }
+  else if (race.started) { cls = 'green'; text = 'Green flag'; }
+  flagEl.className = `flag ${cls}`;
+  flagEl.textContent = text;
+}
+const leaderLap = () => Math.max(...race.vehicles.map((v) => v.lapNumber));
+
+// ---------- Start sequence ----------
+startBtn.addEventListener('click', () => {
+  startBtn.disabled = true;
+  const lights = $('lights');
+  const bulbs = lights.querySelectorAll('i');
+  lights.classList.add('on');
+  let n = 0;
+  const tick = setInterval(() => {
+    bulbs[n].classList.add('lit');
+    n++;
+    if (n === bulbs.length) {
+      clearInterval(tick);
+      setTimeout(() => {
+        lights.classList.add('go');
+        race.started = true;
+        updateFlag();
+        hud.events.start();
+        const intro = $('intro');
+        intro.classList.add('fade');
+        setTimeout(() => { intro.hidden = true; }, 500);
+      }, 600 + Math.random() * 700);
+    }
+  }, 650);
+});
+
+$('close-results').addEventListener('click', () => {
+  $('results').hidden = true;
+  setCam('map');
+});
+
+function onFinish(winner) {
+  updateFlag();
+  hud.events.finish(winner);
+  setTimeout(() => hud.showResults(winner), 1200);
+}
+
+// ---------- Main loop ----------
+const time = new YUKA.Time();
+let hudTimer = 0;
+let leader = timing.order[0];
+let leaderSince = 0;
+let lastLeaderLap = 0;
+let first = true;
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(time.update().getDelta(), 0.1);
+
+  if (!race.started) {
+    race.step(0);
+  } else if (!race.finished && speed > 0) {
+    const sub = Math.min(dt, 0.05);
+    for (let i = 0; i < speed && !race.finished; i++) {
+      race.step(sub);
+      timing.update(race.clock);
+    }
+  }
+
+  hudTimer -= dt;
+  if (hudTimer <= 0 || first) {
+    hudTimer = 0.15;
+    timing.classify();
+    const now = timing.order[0];
+    if (race.started && !race.finished) {
+      // Lead changes must hold for a moment so side-by-side moments don't spam the feed
+      if (now !== leader) {
+        if (!leaderSince) leaderSince = race.clock;
+        else if (race.clock - leaderSince > 1.5) {
+          leader = now;
+          leaderSince = 0;
+          if (race.clock > 8) hud.events.leader(now);
+        }
+      } else leaderSince = 0;
+      const lap = leaderLap();
+      if (lap !== lastLeaderLap) {
+        lastLeaderLap = lap;
+        if (lap === race.laps) hud.events.finalLap(timing.order[0]);
+        updateFlag();
+      }
+    }
+    if (followLeader) selected = timing.order[0];
+    hud.update();
+    lapEl.textContent = race.started ? Math.min(Math.max(leaderLap(), 1), race.laps) : 0;
+    tagDirty = true;
+  }
+  clockEl.textContent = fmtClock(race.clock);
+
+  updateCamera(dt, first);
+  first = false;
+  hud.drawMap();
+  updateTag();
+  renderer.render(scene, camera);
+});
+
+window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  hud.resetMap();
 });
+
+// Exposed for debugging in the console
+window.__race = { race, timing, setSpeed };

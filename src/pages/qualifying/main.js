@@ -13,13 +13,14 @@ const CAR = 'car.glb';
 
 // Setup scene
 const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 renderer.setClearColor(0x000000);
 // Set the background color of the scene
-scene.background = new THREE.Color('darkGreen');
+scene.background = new THREE.Color('#0d1a2b');
 
 // Setup camera
 const camera = new THREE.PerspectiveCamera(
@@ -106,11 +107,23 @@ function sync(entity, renderComponent) {
 const leaderboardElement = document.getElementById('leaderboard');
 const zoomOutButton = document.getElementById('zoom-out-btn');
 const zoomInButton = document.getElementById('zoom-in-btn');
+zoomOutButton.addEventListener('click', () => { zoom = false; zoomOutButton.classList.add('on'); zoomInButton.classList.remove('on'); });
+zoomInButton.addEventListener('click', () => { zoom = true; zoomInButton.classList.add('on'); zoomOutButton.classList.remove('on'); });
 
 // Setters
 let raceStartTime = Date.now();
 let zoom = true;
 const obsticles = entityManager.entities;
+// Each car avoids the others. Added once per car (the original added a new copy every frame,
+// which grew without bound and slowed the session down).
+for (const vehicle of vehicles) {
+  const obstacleAvoidanceBehavior = new YUKA.ObstacleAvoidanceBehavior(obsticles);
+  obstacleAvoidanceBehavior.dBoxMinLength = 2.5;
+  obstacleAvoidanceBehavior.brakingWeight = 0.2;
+  vehicle.steering.add(obstacleAvoidanceBehavior);
+}
+const TEAM_HEX = { red: '#ff3b4e', blue: '#4c6bff', white: '#eef0f6', black: '#6b6788', green: '#1fc25a' };
+let lastBoard = 0;
 
 // Animate the scene 
 function animate() {
@@ -119,7 +132,8 @@ function animate() {
 
   // Sort the vehicles by position on the track
   const sortedVehicles = vehicles.slice().sort((a, b) => {
-    const lapDifference = a.bestLapTime - b.bestLapTime;
+    // Cars without a timed lap yet go to the back
+    const lapDifference = (a.bestLapTime || 1e9) - (b.bestLapTime || 1e9);
 
     // If the vehicles are on different laps, sort by lap
     if (lapDifference !== 0) {
@@ -139,15 +153,6 @@ function animate() {
     return distanceToWaypoint;
   });
 
-  // Zoom in and out
-  zoomOutButton.addEventListener('click', () => {
-    zoom = false;
-  });
-
-  zoomInButton.addEventListener('click', () => {
-    zoom = true;
-  });
-
   if (zoom) {
     camera.position.copy(sortedVehicles[0].position).add(new THREE.Vector3(5, 25, 10));
   } else {
@@ -155,11 +160,6 @@ function animate() {
   }
 
   for (const vehicle of vehicles) {
-    // Add each vehicle as an obstacle for each other vehicle
-    const obstacleAvoidanceBehavior = new YUKA.ObstacleAvoidanceBehavior(obsticles);
-    obstacleAvoidanceBehavior.dBoxMinLength = 2.5;
-    obstacleAvoidanceBehavior.brakingWeight = 0.2;
-    vehicle.steering.add(obstacleAvoidanceBehavior);
 
     // FORWARD FACING TO USE LATER FOR SLIPSTREAM
     // const forward = vehicle1.forward.clone().multiplyScalar(1)
@@ -188,21 +188,21 @@ function animate() {
     }
   }
 
-  // Display race positions along with car information
-  leaderboardElement.innerHTML = `
-  <h2>Race Time: ${raceTimer()} s</h2>
-  <ul>
-    ${sortedVehicles.map((vehicle, index) => `
-      <li>
-        Position ${index + 1} | 
-        Lap ${vehicle.lapNumber} <br>
-        ${(vehicle.velocity.length()).toFixed(0)} km/h | Constructer: ${(vehicle.constructor)} <br>
-        Best Lap: ${vehicle.bestLapTime.toFixed(2)} s
-      </li>
-      <hr>
-    `).join('')}
-  </ul>
-`;
+  // Timing board, refreshed a few times a second
+  if (performance.now() - lastBoard > 200) {
+    lastBoard = performance.now();
+    const pole = sortedVehicles.find((v) => v.bestLapTime > 0);
+    leaderboardElement.innerHTML = `
+    <div class="q-head"><span class="eyebrow">Qualifying</span><b class="num">${raceTimer().toFixed(1)}s</b></div>
+    <div class="q-cols"><span>Pos</span><span>Car</span><span>Lap</span><span>Best</span><span>Gap</span></div>
+    ${sortedVehicles.map((vehicle, index) => {
+      const best = vehicle.bestLapTime;
+      const gap = !best ? '—' : vehicle === pole ? 'Pole' : `+${(best - pole.bestLapTime).toFixed(3)}`;
+      return `<div class="q-row${index === 0 && best ? ' p1' : ''}"><span class="num">${index + 1}</span>
+        <span><i style="background:${TEAM_HEX[vehicle.constructor] || '#fff'}"></i>#${vehicle.startPos}</span>
+        <span class="num">${vehicle.lapNumber}</span><span class="num">${best ? best.toFixed(3) : '—'}</span><span class="num">${gap}</span></div>`;
+    }).join('')}`;
+  }
 
   renderer.render(scene, camera);
 }
@@ -223,6 +223,7 @@ function createYukaCar({ maxSpeed, minSpeed, team, startPos, model, track }) {
   vehicle.minSpeed = minSpeed;
   vehicle.boundingRadius = 0.8;
   vehicle.constructor = team;
+  vehicle.startPos = startPos;
 
   // Add a smoother to the vehicle to smooth out the steering
   vehicle.smoother = new YUKA.Smoother(1);

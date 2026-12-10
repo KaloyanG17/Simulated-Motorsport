@@ -3,29 +3,53 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Simulated Racing | Qualifying</title>
+    <meta name="theme-color" content="#050816">
+    <title>Qualifying | Simulated Motorsport</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/src/styles/theme.css">
     <style>
-        body {
-            margin: 0;
-            font-family: 'Cambria',Georgia,serif;
+        html, body { height: 100%; overflow: hidden; }
+        canvas { display: block; }
+        .bar { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; gap: 10px; align-items: center; z-index: 5; pointer-events: none; }
+        .bar > * { pointer-events: auto; }
+        .icon-btn { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: var(--glass); border: 1px solid var(--line); color: #fff; backdrop-filter: blur(14px); }
+        .title { padding: 7px 14px; border-radius: 12px; background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(14px); line-height: 1.2; }
+        .title .eyebrow { font-size: 9.5px; display: block; }
+        .title b { font-size: 15px; }
+        #leaderboard { position: fixed; left: 12px; top: 64px; width: 300px; padding: 6px 6px 8px; z-index: 5; font-size: 12.5px; }
+        .q-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 6px; }
+        .q-head b { font-size: 16px; }
+        .q-cols, .q-row { display: grid; grid-template-columns: 30px 1fr 34px 64px 64px; gap: 4px; align-items: center; padding: 0 8px; }
+        .q-cols { font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
+        .q-cols span:nth-child(n+3), .q-row span:nth-child(n+3) { text-align: right; }
+        .q-row { height: 28px; border-radius: 8px; }
+        .q-row span:first-child { font-weight: 800; text-align: center; }
+        .q-row.p1 { background: linear-gradient(90deg, rgba(0, 206, 168, .2), rgba(191, 97, 255, .2)); }
+        .q-row i { display: inline-block; width: 4px; height: 15px; border-radius: 2px; vertical-align: -3px; margin-right: 8px; }
+        .q-row span:last-child { color: var(--muted); }
+        .dock { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; padding: 4px; gap: 4px; border-radius: 14px; z-index: 5; }
+        .dock button { font: 600 12.5px 'Poppins', sans-serif; color: var(--muted); background: none; border: 0; border-radius: 10px; padding: 9px 16px; cursor: pointer; }
+        .dock button.on { background: var(--accent); color: #fff; }
+        @media (max-width: 640px) {
+            #leaderboard { top: auto; bottom: 70px; left: 8px; right: 8px; width: auto; max-height: 45dvh; overflow-y: auto; }
         }
     </style>
 </head>
 
 <body>
-    <!-- Leaderboard section -->
-    <div id="leaderboard" style="position: absolute; top: 10px; left: 10px; color: white; font-size: small;"></div>
-    <!-- Zoom-in and zoom-out button section -->
-    <div id="buttons-container"
-        style="position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); background-color: lightgrey; padding: 2px; border-radius: 10px;">
-        <button id="zoom-out-btn" style="border-radius: 10px;">-</button>
-        <button id="zoom-in-btn" style="border-radius: 10px;">+</button>
+    <div class="bar">
+        <a class="icon-btn" href="/" aria-label="Home"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></a>
+        <div class="title"><span class="eyebrow">Simulated Motorsport</span><b>Qualifying · Circuit 04</b></div>
     </div>
-    <!-- Linking to qualifying script file -->
+    <div id="leaderboard" class="card"></div>
+    <div id="buttons-container" class="dock card">
+        <button id="zoom-in-btn" class="on">Close</button>
+        <button id="zoom-out-btn">Wide</button>
+    </div>
     <script src="/src/pages/qualifying/main.js" type="module"></script>
-    <!-- Speed Insights and Insights scripts from Vercel -->
     <script>
         window.si = window.si || function () { (window.siq = window.siq || []).push(arguments); };
     </script>

@@ -1,62 +1,43 @@
-import * as THREE from 'three';
-import * as track from '../trackPaths.js'
+// Circuit picker: a card with a map preview for each track layout
+import * as track from '../trackPaths.js';
+import { trackGeometry, fitter, prepCanvas, drawTrack } from '../trackMap.js';
+import { TRACK_NAMES } from '../teams.js';
 
-function renderTrack(mapId, pathData) {
-   const scene = new THREE.Scene();
+const layouts = [
+  ['path1', track.path1],
+  ['path2', track.path2],
+  ['path3', track.path3],
+  ['path4', track.path4],
+];
 
-   // Catch the canvas element 
-   const renderer = new THREE.WebGLRenderer({
-      canvas: document.querySelector(mapId),
-   });
+const list = document.getElementById('tracks');
+const cards = layouts.map(([key, path]) => {
+  const geo = trackGeometry(path);
+  const a = document.createElement('a');
+  a.className = 'track-card';
+  a.href = `/race/index.html?track=${key}`;
+  a.innerHTML = `
+    <div class="track-inner">
+      <canvas aria-hidden="true"></canvas>
+      <div class="track-meta">
+        <div>
+          <h2>${TRACK_NAMES[key]}</h2>
+          <p>${Math.round(geo.length)} m lap · ${path.length} racing-line waypoints</p>
+        </div>
+        <span class="go"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+    </div>`;
+  list.appendChild(a);
+  return { canvas: a.querySelector('canvas'), geo, path };
+});
 
-   // Set the pixel ratio
-   renderer.setPixelRatio(window.devicePixelRatio);
-   renderer.setSize(650, 250);
-
-   // Setup camera
-   const camera = new THREE.PerspectiveCamera(
-      10,
-      500 / 200, // Aspect ratio based on canvas size
-      0.1,
-      2000
-   );
-
-   // Setup Camera position
-   camera.position.set(0, 1000, 1000);
-   camera.lookAt(scene.position);
-
-   // Setup lights
-   const ambientLight = new THREE.AmbientLight(0x333333);
-   scene.add(ambientLight);
-
-   const directionalLight = new THREE.DirectionalLight(0xFFFFFF, 1);
-   directionalLight.position.set(0, 1, 0);
-   scene.add(directionalLight);
-   renderer.setClearColor(0x000000);
-
-   // Create the path lines
-   const path = new THREE.Path();
-   pathData.forEach(point => {
-      path.lineTo(-point.x, point.z);
-   });
-   path.lineTo(-pathData[0].x, pathData[0].z);
-   // path.closePath();
-   const points = path.getPoints();
-   points.splice(0, 1);
-
-
-   const geometry = new THREE.BufferGeometry().setFromPoints(points);
-   const material = new THREE.LineBasicMaterial({ color: 0xffffff });
-
-   const line = new THREE.Line(geometry, material);
-   line.position.y = 125;
-   scene.add(line);
-
-   renderer.render(scene, camera);
+function draw() {
+  for (const { canvas, geo, path } of cards) {
+    const { ctx, w, h } = prepCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+    drawTrack(ctx, geo, fitter(path.concat(track.pit), w, h, 22), { width: 11, pit: track.pit });
+  }
 }
 
-// Call the function with canvas ID and path data
-renderTrack('#map1', track.path1);
-renderTrack('#map2', track.path2);
-renderTrack('#map3', track.path3);
-renderTrack('#map4', track.path4);
+draw();
+window.addEventListener('resize', draw);
